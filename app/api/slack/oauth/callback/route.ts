@@ -1,6 +1,8 @@
+import { ensureBotReady } from "@/lib/chatInit";
 import { slackAdapter } from "@/lib/slackAdapter";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 export async function GET(request: Request) {
   const redirectUri = process.env.SLACK_OAUTH_REDIRECT_URI;
@@ -9,6 +11,7 @@ export async function GET(request: Request) {
   }
 
   try {
+    await ensureBotReady();
     const result = await slackAdapter.handleOAuthCallback(request, {
       redirectUri,
     });

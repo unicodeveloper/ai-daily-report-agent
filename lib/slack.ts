@@ -1,4 +1,5 @@
 import { WebClient } from "@slack/web-api";
+import { ensureBotReady } from "@/lib/chatInit";
 import { slackAdapter } from "@/lib/slackAdapter";
 import { SlackConfig, loadSlackConfig } from "@/lib/storage";
 
@@ -83,6 +84,7 @@ function formatSlackActivity(config: SlackConfig) {
 
 export async function getSlackClient(teamId?: string) {
   if (teamId) {
+    await ensureBotReady();
     const installation = await slackAdapter.getInstallation(teamId);
     if (installation?.botToken) {
       return new WebClient(installation.botToken);
@@ -100,10 +102,20 @@ export async function openHomeTab(userId: string, teamId?: string) {
   const client = await getSlackClient(teamId);
   const config = teamId ? await loadSlackConfig(teamId) : null;
 
-  await client.views.publish({
-    user_id: userId,
-    view: buildHomeView(config),
-  });
+  try {
+    await client.views.publish({
+      user_id: userId,
+      view: buildHomeView(config),
+    });
+  } catch (error) {
+    const slackError = error as { data?: { error?: string } };
+    if (slackError.data?.error === "not_enabled") {
+      throw new Error(
+        "App Home is not enabled for this Slack app. In api.slack.com → your app → Features → App Home, turn on “Home Tab”, then reinstall the app.",
+      );
+    }
+    throw error;
+  }
 }
 
 export function buildConfigModal(config: SlackConfig | null): any {

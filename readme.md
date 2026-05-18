@@ -131,6 +131,17 @@ If you add scopes to an existing app:
 
 Without reinstalling, `files.upload` for daily reports will fail with a missing-scope error.
 
+### Enable App Home (required for the Home tab)
+
+If you see `not_enabled` when opening the app Home tab, the Home tab is off in Slack app settings:
+
+1. Open https://api.slack.com/apps → your app → **Features** → **App Home**
+2. Turn on **Home Tab** (required for `views.publish`)
+3. Turn on **Messages Tab** if you want DMs with the bot (recommended)
+4. Save, then **reinstall** the app to the workspace
+
+New installs from `slack/manifest.json` include `features.app_home.home_tab_enabled: true`.
+
 ### Configure without `/valyu-setup` (App Home)
 
 You do not need the slash command to configure the bot:

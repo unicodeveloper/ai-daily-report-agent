@@ -16,7 +16,12 @@
         "should_escape": false,
         "url": "https://your-domain.com/api/interactions"
       }
-    ]
+    ],
+    "app_home": {
+      "home_tab_enabled": true,
+      "messages_tab_enabled": true,
+      "messages_tab_read_only_enabled": false
+    }
   },
   "oauth_config": {
     "scopes": {

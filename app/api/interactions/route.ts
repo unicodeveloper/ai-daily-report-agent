@@ -3,6 +3,7 @@ import { buildConfigModal, openHomeTab, getSlackClient } from "@/lib/slack";
 import { triggerReportPreview } from "@/lib/report";
 
 export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
 
 function parsePayload(body: string) {
   const params = new URLSearchParams(body);
