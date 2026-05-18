@@ -3,6 +3,7 @@ import { createRedisState } from "@chat-adapter/state-redis";
 import { ToolLoopAgent } from "ai";
 import { tools } from "@/lib/tools";
 import { slackAdapter } from "@/lib/slackAdapter";
+import { isSlackBotEnabled } from "@/lib/slackEnv";
 
 export const agent = new ToolLoopAgent({
   model: "anthropic/claude-sonnet-4.6",
@@ -12,7 +13,7 @@ export const agent = new ToolLoopAgent({
 
 export let bot: Chat | null = null;
 
-if (process.env.SLACK_SIGNING_SECRET && process.env.REDIS_URL) {
+if (isSlackBotEnabled()) {
   bot = new Chat({
     userName: "valyu-research-bot",
     adapters: {

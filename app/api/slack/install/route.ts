@@ -24,6 +24,7 @@ export async function GET(request: Request) {
       "mpim:history",
       "users:read",
       "commands",
+      "files:write",
     ].join(","),
     redirect_uri: redirectUri,
   });

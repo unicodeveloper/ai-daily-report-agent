@@ -1,15 +1,23 @@
-import { generateReport, getEffectiveConfig } from "@/lib/report";
+import { runScheduledReports } from "@/lib/report";
 
 export const runtime = "nodejs";
 
 export async function GET() {
-  const config = await getEffectiveConfig(process.env.SLACK_TEAM_ID ?? "default");
-  await generateReport(config);
-  return new Response("Daily report triggered", { status: 200 });
+  const { teamIds } = await runScheduledReports();
+  return new Response(
+    teamIds.length
+      ? `Daily report triggered for team(s): ${teamIds.join(", ")}`
+      : "Daily report triggered using markdown/env fallback config",
+    { status: 200 },
+  );
 }
 
 export async function POST() {
-  const config = await getEffectiveConfig(process.env.SLACK_TEAM_ID ?? "default");
-  await generateReport(config);
-  return new Response("Daily report triggered", { status: 200 });
+  const { teamIds } = await runScheduledReports();
+  return new Response(
+    teamIds.length
+      ? `Daily report triggered for team(s): ${teamIds.join(", ")}`
+      : "Daily report triggered using markdown/env fallback config",
+    { status: 200 },
+  );
 }

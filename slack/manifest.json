@@ -1,13 +1,22 @@
 {
   "display_information": {
-    "name": "Slack Daily Report & DeepResearch AI Agent",
+    "name": "Daily Report DeepResearch AI Agent",
     "description": "Daily research reports and a Slack research assistant."
   },
   "features": {
     "bot_user": {
-      "display_name": "Daily Report & DeepResearch AI",
+      "display_name": "Daily Report DeepResearch AI",
       "always_online": true
-    }
+    },
+    "slash_commands": [
+      {
+        "command": "/valyu-setup",
+        "description": "Open the Valyu DeepResearch bot settings.",
+        "usage_hint": "setup",
+        "should_escape": false,
+        "url": "https://your-domain.com/api/interactions"
+      }
+    ]
   },
   "oauth_config": {
     "scopes": {
@@ -24,7 +33,8 @@
         "mpim:read",
         "mpim:history",
         "users:read",
-        "commands"
+        "commands",
+        "files:write"
       ]
     },
     "redirect_urls": [
@@ -47,12 +57,5 @@
     "org_deploy_enabled": false,
     "socket_mode_enabled": false,
     "token_rotation_enabled": false
-  },
-  "commands": [
-    {
-      "command": "/valyu-setup",
-      "description": "Open the Valyu DeepResearch bot settings.",
-      "usage_hint": "[setup]"
-    }
-  ]
+  }
 }

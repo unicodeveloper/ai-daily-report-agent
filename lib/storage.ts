@@ -47,6 +47,11 @@ export async function updateSlackConfig(teamId: string, patch: Partial<SlackConf
   });
 }
 
+export async function listSlackConfigTeamIds(): Promise<string[]> {
+  const keys = await redis.keys(`${ROOT_KEY}:*`);
+  return keys.map((key) => key.slice(`${ROOT_KEY}:`.length));
+}
+
 export async function closeStorage() {
   await redis.quit();
 }

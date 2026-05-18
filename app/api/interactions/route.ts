@@ -11,18 +11,25 @@ function parsePayload(body: string) {
   return { payload: payload ? JSON.parse(payload) : undefined, command, params };
 }
 
+function missingTeamIdResponse() {
+  return new Response("Missing team_id", { status: 400 });
+}
+
 export async function POST(request: Request) {
   const body = await request.text();
   const { payload, command, params } = parsePayload(body);
 
   if (command === "/valyu-setup") {
+    const teamId = params.get("team_id");
     const triggerId = params.get("trigger_id");
-    const teamId = params.get("team_id") ?? undefined;
+    if (!teamId) {
+      return missingTeamIdResponse();
+    }
     if (!triggerId) {
       return new Response("Missing trigger_id", { status: 400 });
     }
 
-    const config = await loadSlackConfig(params.get("team_id") ?? "default");
+    const config = await loadSlackConfig(teamId);
     const view = buildConfigModal(config);
     const client = await getSlackClient(teamId);
     await client.views.open({ trigger_id: triggerId, view });
@@ -33,6 +40,11 @@ export async function POST(request: Request) {
     return new Response("Unsupported interaction", { status: 400 });
   }
 
+  const teamId = payload.team?.id;
+  if (!teamId) {
+    return missingTeamIdResponse();
+  }
+
   if (payload.type === "block_actions") {
     const action = payload.actions?.[0];
     if (!action) {
@@ -40,15 +52,14 @@ export async function POST(request: Request) {
     }
 
     if (action.action_id === "open_setup_modal") {
-      const teamId = payload.team?.id ?? undefined;
-      const view = buildConfigModal(await loadSlackConfig(payload.team?.id ?? "default"));
+      const view = buildConfigModal(await loadSlackConfig(teamId));
       const client = await getSlackClient(teamId);
       await client.views.open({ trigger_id: payload.trigger_id, view });
       return new Response("", { status: 200 });
     }
 
     if (action.action_id === "preview_report") {
-      await triggerReportPreview(payload.team?.id ?? "default", payload.user.id);
+      await triggerReportPreview(teamId, payload.user.id);
       return new Response("", { status: 200 });
     }
   }
@@ -64,7 +75,7 @@ export async function POST(request: Request) {
     const reportTime = values.report_time.report_time.value || "09:00";
     const timezone = values.timezone.timezone.value || "UTC";
 
-    await saveSlackConfig(payload.team.id, {
+    await saveSlackConfig(teamId, {
       deliveryType: deliveryType as "channel" | "dm",
       channelId,
       query,
@@ -79,7 +90,7 @@ export async function POST(request: Request) {
       source: "slack",
     });
 
-    await openHomeTab(payload.user.id, payload.team.id);
+    await openHomeTab(payload.user.id, teamId);
 
     return new Response(JSON.stringify({ response_action: "clear" }), {
       status: 200,

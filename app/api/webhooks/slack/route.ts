@@ -1,5 +1,6 @@
 import { bot } from "@/lib/bot";
 import { openHomeTab } from "@/lib/slack";
+import { getSlackBotInitError } from "@/lib/slackEnv";
 
 export const runtime = "nodejs";
 
@@ -20,7 +21,8 @@ export async function POST(request: Request) {
     }
 
     if (!bot) {
-      return new Response("Slack bot is not configured. Set SLACK_BOT_TOKEN, SLACK_SIGNING_SECRET, and REDIS_URL.", { status: 500 });
+      const message = getSlackBotInitError() ?? "Slack bot is not configured.";
+      return new Response(message, { status: 503 });
     }
 
     const handler = bot.webhooks.slack;
