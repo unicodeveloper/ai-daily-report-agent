@@ -1,17 +1,24 @@
 import { Chat, toAiMessages } from "chat";
 import { createRedisState } from "@chat-adapter/state-redis";
-import { ToolLoopAgent } from "ai";
-import { tools } from "@/lib/tools";
+import { postAgentReply } from "@/lib/agent";
 import { slackAdapter } from "@/lib/slackAdapter";
 import { isSlackBotEnabled } from "@/lib/slackEnv";
 
-export const agent = new ToolLoopAgent({
-  model: "anthropic/claude-sonnet-4.6",
-  instructions: "You are a research assistant in Slack. Use the Valyu deep research tool when the user asks for analysis, data, or competitive intelligence. Keep answers concise, clearly cite sources when available, and format results as markdown when asked.",
-  tools,
-});
+export { agent } from "@/lib/agent";
 
 export let bot: Chat | null = null;
+
+async function handleAgentMessage(
+  thread: { post: (content: string) => Promise<unknown>; subscribe: () => Promise<unknown> },
+  run: () => Promise<void>,
+) {
+  try {
+    await run();
+  } catch (error) {
+    const message = error instanceof Error ? error.message : "Something went wrong.";
+    await thread.post(`Sorry, I couldn't complete that request.\n\n_${message}_`);
+  }
+}
 
 if (isSlackBotEnabled()) {
   bot = new Chat({
@@ -23,18 +30,27 @@ if (isSlackBotEnabled()) {
   });
 
   bot.onNewMention(async (thread, message) => {
-    await thread.subscribe();
-    const result = await agent.stream({ prompt: message.text });
-    await thread.post(result.fullStream);
+    await handleAgentMessage(thread, async () => {
+      await thread.subscribe();
+      await postAgentReply(thread, { prompt: message.text });
+    });
+  });
+
+  bot.onDirectMessage(async (thread, message) => {
+    await handleAgentMessage(thread, async () => {
+      await thread.subscribe();
+      await postAgentReply(thread, { prompt: message.text });
+    });
   });
 
   bot.onSubscribedMessage(async (thread) => {
-    const allMessages = [];
-    for await (const msg of thread.allMessages) {
-      allMessages.push(msg);
-    }
-    const history = await toAiMessages(allMessages);
-    const result = await agent.stream({ messages: history });
-    await thread.post(result.fullStream);
+    await handleAgentMessage(thread, async () => {
+      const allMessages = [];
+      for await (const msg of thread.allMessages) {
+        allMessages.push(msg);
+      }
+      const history = await toAiMessages(allMessages);
+      await postAgentReply(thread, { messages: history });
+    });
   });
 }

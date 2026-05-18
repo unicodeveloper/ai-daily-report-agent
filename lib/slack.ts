@@ -5,8 +5,67 @@ import { SlackConfig, loadSlackConfig } from "@/lib/storage";
 
 const defaultClient = process.env.SLACK_BOT_TOKEN ? new WebClient(process.env.SLACK_BOT_TOKEN) : null;
 
-export function buildHomeView(config: SlackConfig | null): any {
-  const summary = config ? formatSlackConfigSummary(config) : "No Slack configuration yet. Use the button below to set up your report destination and topic.";
+const SLACK_CHANNEL_ID_PATTERN = /^[CG][A-Z0-9]{8,}$/i;
+
+/** Resolves a channel ID (C/G…) or name (#general) to a human-readable label. */
+export async function formatChannelReference(
+  client: WebClient,
+  channelId?: string,
+): Promise<string> {
+  if (!channelId) {
+    return "your configured channel (not set yet — use Configure report)";
+  }
+
+  if (channelId.startsWith("#")) {
+    return channelId;
+  }
+
+  if (!SLACK_CHANNEL_ID_PATTERN.test(channelId)) {
+    return channelId;
+  }
+
+  try {
+    const { channel } = await client.conversations.info({ channel: channelId });
+    if (!channel?.name) {
+      return channelId;
+    }
+    return channel.is_private ? `#${channel.name} (private)` : `#${channel.name}`;
+  } catch {
+    return channelId;
+  }
+}
+
+/** Resolves #name or channel ID to a channel ID for API calls. */
+export async function resolveChannelId(client: WebClient, channelIdOrName: string): Promise<string> {
+  if (SLACK_CHANNEL_ID_PATTERN.test(channelIdOrName)) {
+    return channelIdOrName;
+  }
+
+  const name = channelIdOrName.replace(/^#/, "");
+  let cursor: string | undefined;
+
+  do {
+    const result = await client.conversations.list({
+      types: "public_channel,private_channel",
+      limit: 200,
+      cursor,
+    });
+    const match = result.channels?.find((c) => c.name === name);
+    if (match?.id) {
+      return match.id;
+    }
+    cursor = result.response_metadata?.next_cursor;
+  } while (cursor);
+
+  throw new Error(
+    `Could not resolve Slack channel "${channelIdOrName}". Invite the bot to that channel or choose it in Configure report.`,
+  );
+}
+
+export function buildHomeView(config: SlackConfig | null, destinationLabel?: string): any {
+  const summary = config
+    ? formatSlackConfigSummary(config, destinationLabel)
+    : "No Slack configuration yet. Use the button below to set up your report destination and topic.";
   const activity = config ? formatSlackActivity(config) : "";
 
   return {
@@ -63,8 +122,11 @@ export function buildHomeView(config: SlackConfig | null): any {
   };
 }
 
-export function formatSlackConfigSummary(config: SlackConfig) {
-  const destination = config.deliveryType === "channel" ? `Channel: ${config.channelId ?? "#general"}` : "Direct message";
+export function formatSlackConfigSummary(config: SlackConfig, destinationLabel?: string) {
+  const destination =
+    config.deliveryType === "channel"
+      ? `Channel: ${destinationLabel ?? config.channelId ?? "#general"}`
+      : "Direct message";
 
   return `*Delivery*: ${destination}\n*Query*: ${config.query}\n*Category*: ${config.category ?? "(none)"}\n*Search type*: ${config.searchType}\n*Schedule*: ${config.reportTime} ${config.timezone}`;
 }
@@ -101,11 +163,15 @@ export async function getSlackClient(teamId?: string) {
 export async function openHomeTab(userId: string, teamId?: string) {
   const client = await getSlackClient(teamId);
   const config = teamId ? await loadSlackConfig(teamId) : null;
+  const destinationLabel =
+    config?.deliveryType === "channel"
+      ? await formatChannelReference(client, config.channelId)
+      : undefined;
 
   try {
     await client.views.publish({
       user_id: userId,
-      view: buildHomeView(config),
+      view: buildHomeView(config, destinationLabel),
     });
   } catch (error) {
     const slackError = error as { data?: { error?: string } };
@@ -133,10 +199,16 @@ export function buildConfigModal(config: SlackConfig | null): any {
     source: "slack",
   };
 
+  const searchTypeLabels: Record<string, string> = {
+    all: "All",
+    web: "Web",
+    proprietary: "Proprietary",
+  };
+
   return {
     type: "modal",
     callback_id: "valyu_config",
-    title: { type: "plain_text", text: "Valyu DeepResearch settings" },
+    title: { type: "plain_text", text: "Report settings" },
     submit: { type: "plain_text", text: "Save" },
     close: { type: "plain_text", text: "Cancel" },
     blocks: [
@@ -167,6 +239,7 @@ export function buildConfigModal(config: SlackConfig | null): any {
           action_id: "channel",
           default_to_current_conversation: false,
           response_url_enabled: false,
+          ...(defaultConfig.channelId ? { initial_conversation: defaultConfig.channelId } : {}),
         },
       },
       {
@@ -180,7 +253,7 @@ export function buildConfigModal(config: SlackConfig | null): any {
           multiline: true,
           placeholder: {
             type: "plain_text",
-            text: "Describe the research topic, scope, and questions in full detail.",
+            text: "Topic, scope, and questions for Valyu research.",
           },
         },
       },
@@ -208,7 +281,10 @@ export function buildConfigModal(config: SlackConfig | null): any {
             { text: { type: "plain_text", text: "Proprietary" }, value: "proprietary" },
           ],
           initial_option: {
-            text: { type: "plain_text", text: defaultConfig.searchType },
+            text: {
+              type: "plain_text",
+              text: searchTypeLabels[defaultConfig.searchType] ?? "All",
+            },
             value: defaultConfig.searchType,
           },
         },
@@ -250,6 +326,10 @@ export function buildConfigModal(config: SlackConfig | null): any {
 export async function postReportToSlack(config: SlackConfig, reportMarkdown: string, teamId?: string) {
   const client = await getSlackClient(teamId);
   let channel = config.channelId;
+
+  if (channel && config.deliveryType === "channel") {
+    channel = await resolveChannelId(client, channel);
+  }
 
   if (!channel && config.deliveryType === "channel") {
     throw new Error("Missing channelId for channel delivery.");
@@ -300,6 +380,11 @@ export async function postPreviewToSlack(config: SlackConfig, previewText: strin
     throw new Error("Unable to open a DM with the requesting user.");
   }
 
+  const deliveryNote =
+    config.deliveryType === "channel"
+      ? `The full report will be delivered to ${await formatChannelReference(client, config.channelId)} when it completes. Invite the bot to that channel if it is not already a member.`
+      : "The full report will be delivered here as a DM when it completes.";
+
   await client.chat.postMessage({
     channel,
     text: `Here is a preview of your Valyu DeepResearch output for: ${config.query}`,
@@ -316,9 +401,7 @@ export async function postPreviewToSlack(config: SlackConfig, previewText: strin
         elements: [
           {
             type: "mrkdwn",
-            text: config.deliveryType === "channel"
-              ? `The full report will be delivered to <#${config.channelId}> when it completes.`
-              : "The full report will be delivered here as a DM when it completes.",
+            text: deliveryNote,
           },
         ],
       },

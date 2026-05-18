@@ -21,7 +21,7 @@ A Vercel-powered Slack agent that uses the Vercel AI SDK and Valyu to generate d
      - Static token: `SLACK_BOT_TOKEN` (optional if you use OAuth only)
    - `SLACK_ENCRYPTION_KEY` (optional, recommended for OAuth token storage)
    - `VALYU_API_KEY`
-   - `AI_GATEWAY_API_KEY`
+   - `AI_GATEWAY_API_KEY` (required for conversational replies in mentions/DMs — get from [Vercel AI Gateway](https://vercel.com/docs/ai-gateway))
    - Optional: `SLACK_TEAM_ID` (limit daily cron to one workspace), `REPORT_CHANNEL`, `REPORT_QUERY`, `REPORT_USER_ID`
 
 ## Install dependencies
@@ -109,38 +109,45 @@ Use the Slack manifest at `slack/manifest.json`.
 - `chat:write`
 - `chat:write.public`
 - `channels:read`
+- `channels:write`
 - `channels:history`
 - `groups:read`
+- `groups:write`
 - `groups:history`
 - `im:history`
 - `im:read`
+- `im:write` (open DM for preview + DM report delivery)
 - `mpim:read`
+- `mpim:write`
 - `mpim:history`
 - `users:read`
 - `commands`
 - `files:write` (uploads the markdown report file)
 
-### After changing scopes (`files:write`, etc.)
+### After changing scopes
 
 If you add scopes to an existing app:
 
 1. Open https://api.slack.com/apps → your app → **OAuth & Permissions**
-2. Confirm `files:write` appears under **Bot Token Scopes**
+2. Add any missing **Bot Token Scopes** (especially `im:write`, `channels:write`, `groups:write`, `mpim:write`, `files:write`)
 3. Click **Reinstall to Workspace** (or use `https://<your-domain>/api/slack/install` again)
-4. Re-invite the bot to any channels that should receive file uploads
+4. Re-invite the bot to any channels that should receive reports
 
-Without reinstalling, `files.upload` for daily reports will fail with a missing-scope error.
+Without reinstalling, **Preview now** and DM delivery fail with `missing_scope` because `conversations.open` needs `im:write`.
 
 ### Enable App Home (required for the Home tab)
 
 If you see `not_enabled` when opening the app Home tab, the Home tab is off in Slack app settings:
 
 1. Open https://api.slack.com/apps → your app → **Features** → **App Home**
-2. Turn on **Home Tab** (required for `views.publish`)
-3. Turn on **Messages Tab** if you want DMs with the bot (recommended)
-4. Save, then **reinstall** the app to the workspace
+2. Under **Show Tabs**, turn on **Home Tab** (required for `views.publish`)
+3. Under **Show Tabs**, turn on **Messages Tab** if you want DMs (separate toggle from Home)
+4. If you see a **read-only** Messages tab, disable **Allow users to send… read only** (wording varies) so users can type
+5. **Save Changes**, then **reinstall** the app to the workspace
 
-New installs from `slack/manifest.json` include `features.app_home.home_tab_enabled: true`.
+New installs from `slack/manifest.json` include both `home_tab_enabled` and `messages_tab_enabled`.
+
+**Messages tab still greyed out in Slack?** The UI only updates after reinstall. Use **OAuth & Permissions → Reinstall to Workspace**, or open `https://<your-domain>/api/slack/install` again. If it persists, open **App Manifest** in the Slack app settings, confirm `app_home.messages_tab_enabled` is `true`, save, and reinstall.
 
 ### Configure without `/valyu-setup` (App Home)
 

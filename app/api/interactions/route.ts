@@ -53,14 +53,41 @@ export async function POST(request: Request) {
     }
 
     if (action.action_id === "open_setup_modal") {
-      const view = buildConfigModal(await loadSlackConfig(teamId));
-      const client = await getSlackClient(teamId);
-      await client.views.open({ trigger_id: payload.trigger_id, view });
+      try {
+        const view = buildConfigModal(await loadSlackConfig(teamId));
+        const client = await getSlackClient(teamId);
+        await client.views.open({ trigger_id: payload.trigger_id, view });
+      } catch (error) {
+        console.error("Failed to open config modal:", error);
+        return new Response(
+          JSON.stringify({
+            response_type: "ephemeral",
+            text: error instanceof Error ? error.message : "Failed to open settings.",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
       return new Response("", { status: 200 });
     }
 
     if (action.action_id === "preview_report") {
-      await triggerReportPreview(teamId, payload.user.id);
+      try {
+        await triggerReportPreview(teamId, payload.user.id);
+      } catch (error) {
+        console.error("Failed to send preview:", error);
+        const slackError = error as { data?: { error?: string; needed?: string } };
+        const hint =
+          slackError.data?.error === "missing_scope"
+            ? ` Missing scope(s): ${slackError.data.needed ?? "im:write"}. Reinstall the app after adding scopes.`
+            : "";
+        return new Response(
+          JSON.stringify({
+            response_type: "ephemeral",
+            text: `${error instanceof Error ? error.message : "Preview failed."}${hint}`,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
       return new Response("", { status: 200 });
     }
   }
