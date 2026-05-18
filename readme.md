@@ -46,7 +46,7 @@ npx ngrok http 3000
 
 ## Slack app setup
 
-Use the Slack manifest at `slack/manifest.yml`.
+Use the Slack manifest at `slack/manifest.json`.
 
 ### Internal install checklist
 
@@ -62,7 +62,7 @@ Use the Slack manifest at `slack/manifest.yml`.
 2. Create the Slack app from the manifest:
    - Open https://api.slack.com/apps
    - Choose "Create an app" → "From an app manifest"
-   - Paste `slack/manifest.yml`
+   - Paste `slack/manifest.json`
 
 3. Configure required URLs in the Slack app settings:
    - Event Subscriptions Request URL: `https://<your-domain>/api/webhooks/slack`
