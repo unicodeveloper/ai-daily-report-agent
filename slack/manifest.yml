@@ -1,0 +1,42 @@
+display_information:
+  name: Slack Daily Report & DeepResearch AI Agent
+  description: Daily research reports and a Slack research assistant.
+features:
+  bot_user:
+    display_name: Daily Report & DeepResearch AI
+    always_online: true
+oauth_config:
+  scopes:
+    bot:
+      - app_mentions:read
+      - chat:write
+      - chat:write.public
+      - channels:read
+      - channels:history
+      - groups:read
+      - groups:history
+      - im:history
+      - im:read
+      - mpim:read
+      - mpim:history
+      - users:read
+      - commands
+  redirect_urls:
+    - https://your-domain.com/api/slack/oauth/callback
+settings:
+  event_subscriptions:
+    request_url: https://your-domain.com/api/webhooks/slack
+    bot_events:
+      - app_mention
+      - app_home_opened
+      - message.im
+  interactivity:
+    is_enabled: true
+    request_url: https://your-domain.com/api/interactions
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false
+commands:
+  - command: "/valyu-setup"
+    description: Open the Valyu DeepResearch bot settings.
+    usage_hint: "[setup]"
