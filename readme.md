@@ -111,7 +111,7 @@ Use the Slack manifest at `slack/manifest.json`.
 
 For non-technical users who want to get started in under 2 minutes — no deployment, no Slack app creation, no configuration files.
 
-1. **Install to your workspace** — click the "Add to Slack" button on the app's landing page. This opens Slack's authorization screen. Click **Allow**. That's it — the app is now in your workspace.
+1. **Install to your workspace** — visit `https://<your-domain>/api/slack/install` (or click "Add to Slack" on the app's landing page). This opens Slack's authorization screen. Click **Allow**. That's it — the app is now in your workspace.
 
 2. **Open the App Home tab** — in Slack, find the app in your left sidebar (or search for it) and open the **Home** tab.
 
