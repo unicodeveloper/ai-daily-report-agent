@@ -1,5 +1,5 @@
-import { saveSlackConfig, loadSlackConfig } from "@/lib/storage";
-import { buildConfigModal, openHomeTab, getSlackClient } from "@/lib/slack";
+import { addReport, getReport, updateReport, deleteReport, setValyuApiKey, getValyuApiKey } from "@/lib/storage";
+import { buildConfigModal, buildDeleteConfirmationModal, buildValyuKeyModal, openHomeTab, getSlackClient } from "@/lib/slack";
 import { triggerReportPreview } from "@/lib/report";
 
 export const runtime = "nodejs";
@@ -30,8 +30,7 @@ export async function POST(request: Request) {
       return new Response("Missing trigger_id", { status: 400 });
     }
 
-    const config = await loadSlackConfig(teamId);
-    const view = buildConfigModal(config);
+    const view = buildConfigModal(null);
     const client = await getSlackClient(teamId);
     await client.views.open({ trigger_id: triggerId, view });
     return new Response("", { status: 200 });
@@ -52,17 +51,105 @@ export async function POST(request: Request) {
       return new Response("No action found", { status: 400 });
     }
 
-    if (action.action_id === "open_setup_modal") {
+    if (action.action_id?.startsWith("report_actions_")) {
+      const reportId = action.action_id.replace("report_actions_", "");
+      const selectedValue = action.selected_option?.value;
+
+      if (selectedValue === "edit") {
+        try {
+          const report = await getReport(teamId, reportId);
+          if (!report) {
+            return new Response(
+              JSON.stringify({
+                response_type: "ephemeral",
+                text: "Report not found.",
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          const view = buildConfigModal(report, reportId);
+          const client = await getSlackClient(teamId);
+          await client.views.open({ trigger_id: payload.trigger_id, view });
+        } catch (error) {
+          console.error("Failed to open edit report modal:", error);
+          return new Response(
+            JSON.stringify({
+              response_type: "ephemeral",
+              text: error instanceof Error ? error.message : "Failed to open modal.",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("", { status: 200 });
+      }
+
+      if (selectedValue === "pause" || selectedValue === "resume") {
+        try {
+          const report = await getReport(teamId, reportId);
+          if (!report) {
+            return new Response(
+              JSON.stringify({
+                response_type: "ephemeral",
+                text: "Report not found.",
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          await updateReport(teamId, reportId, { paused: selectedValue === "pause" });
+          await openHomeTab(payload.user.id, teamId);
+        } catch (error) {
+          console.error("Failed to toggle pause:", error);
+          return new Response(
+            JSON.stringify({
+              response_type: "ephemeral",
+              text: error instanceof Error ? error.message : "Failed to toggle pause.",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("", { status: 200 });
+      }
+
+      if (selectedValue === "delete") {
+        try {
+          const report = await getReport(teamId, reportId);
+          if (!report) {
+            return new Response(
+              JSON.stringify({
+                response_type: "ephemeral",
+                text: "Report not found.",
+              }),
+              { status: 200, headers: { "content-type": "application/json" } },
+            );
+          }
+          const view = buildDeleteConfirmationModal(reportId, report.title || "Untitled Report");
+          const client = await getSlackClient(teamId);
+          await client.views.open({ trigger_id: payload.trigger_id, view });
+        } catch (error) {
+          console.error("Failed to open delete confirmation:", error);
+          return new Response(
+            JSON.stringify({
+              response_type: "ephemeral",
+              text: error instanceof Error ? error.message : "Failed to open modal.",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        return new Response("", { status: 200 });
+      }
+    }
+
+    if (action.action_id === "add_report") {
       try {
-        const view = buildConfigModal(await loadSlackConfig(teamId));
+        const view = buildConfigModal(null);
         const client = await getSlackClient(teamId);
         await client.views.open({ trigger_id: payload.trigger_id, view });
       } catch (error) {
-        console.error("Failed to open config modal:", error);
+        console.error("Failed to open add report modal:", error);
         return new Response(
           JSON.stringify({
             response_type: "ephemeral",
-            text: error instanceof Error ? error.message : "Failed to open settings.",
+            text: error instanceof Error ? error.message : "Failed to open modal.",
           }),
           { status: 200, headers: { "content-type": "application/json" } },
         );
@@ -90,34 +177,118 @@ export async function POST(request: Request) {
       }
       return new Response("", { status: 200 });
     }
+
+    if (action.action_id === "configure_valyu_key") {
+      try {
+        const existingKey = await getValyuApiKey(teamId);
+        const view = buildValyuKeyModal(!!existingKey);
+        const client = await getSlackClient(teamId);
+        await client.views.open({ trigger_id: payload.trigger_id, view });
+      } catch (error) {
+        console.error("Failed to open Valyu key modal:", error);
+        return new Response(
+          JSON.stringify({
+            response_type: "ephemeral",
+            text: error instanceof Error ? error.message : "Failed to open modal.",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      return new Response("", { status: 200 });
+    }
   }
 
   if (payload.type === "view_submission" && payload.view.callback_id === "valyu_config") {
     const values = payload.view.state.values;
     const deliveryType = values.delivery_type.delivery.selected_option?.value ?? "channel";
-    const channelId = values.channel_id.channel?.selected_channel;
+    const channelId =
+      values.channel_id.channel?.selected_conversation ||
+      values.channel_id.channel?.selected_channel ||
+      values.channel_id.channel?.value;
     const query = values.query_block.query.value;
-    const category = values.category_block?.category?.value || "";
-    const searchType = values.search_type.search_type.selected_option?.value || "all";
-    const maxNumResults = Number(values.max_results.max_results.value) || 8;
+    const title = values.title_block?.title?.value || "";
+    const mode = values.mode_block.mode.selected_option?.value || "standard";
     const reportTime = values.report_time.report_time.value || "09:00";
     const timezone = values.timezone.timezone.value || "UTC";
+    const useSlackTimezone = !!(values.use_slack_tz_block?.use_slack_tz?.selected_options && values.use_slack_tz_block.use_slack_tz.selected_options.length > 0);
 
-    await saveSlackConfig(teamId, {
+    if (deliveryType === "channel" && !channelId) {
+      return new Response(
+        JSON.stringify({
+          response_action: "errors",
+          errors: {
+            channel_id: "Please select a channel when delivery is set to Channel.",
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+
+    const metadata = payload.view.private_metadata ? JSON.parse(payload.view.private_metadata) : {};
+    const reportId = metadata.reportId;
+
+    const reportData = {
       deliveryType: deliveryType as "channel" | "dm",
       channelId,
       query,
-      category,
-      searchType,
-      maxNumResults,
+      title,
+      category: "",
+      searchType: "all" as const,
+      maxNumResults: 8,
       reportTime,
       timezone,
-      outputFormat: "markdown",
-      model: "heavy",
+      mode,
+      useSlackTimezone,
+      model: undefined,
       userId: payload.user.id,
-      source: "slack",
-    });
+      source: "slack" as const,
+      paused: false,
+    };
 
+    if (reportId) {
+      await updateReport(teamId, reportId, reportData);
+    } else {
+      await addReport(teamId, reportData);
+    }
+
+    await openHomeTab(payload.user.id, teamId);
+
+    return new Response(JSON.stringify({ response_action: "clear" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  if (payload.type === "view_submission" && payload.view.callback_id === "delete_report_confirm") {
+    const metadata = JSON.parse(payload.view.private_metadata);
+    const reportId = metadata.reportId;
+
+    await deleteReport(teamId, reportId);
+    await openHomeTab(payload.user.id, teamId);
+
+    return new Response(JSON.stringify({ response_action: "clear" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  if (payload.type === "view_submission" && payload.view.callback_id === "valyu_api_key_config") {
+    const values = payload.view.state.values;
+    const apiKey = values.valyu_key_block?.valyu_api_key?.value?.trim();
+
+    if (!apiKey) {
+      return new Response(
+        JSON.stringify({
+          response_action: "errors",
+          errors: {
+            valyu_key_block: "Please enter a valid Valyu API key.",
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }
+
+    await setValyuApiKey(teamId, apiKey);
     await openHomeTab(payload.user.id, teamId);
 
     return new Response(JSON.stringify({ response_action: "clear" }), {

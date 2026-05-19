@@ -8,10 +8,11 @@ export const tools = {
     inputSchema: z.object({
       query: z.string().describe("The topic or category to analyze."),
       maxNumResults: z.number().optional(),
-      outputFormat: z.enum(["markdown", "pdf"]).optional(),
+      mode: z.enum(["fast", "standard", "lite", "heavy", "max"]).optional(),
     }),
-    execute: async ({ query, maxNumResults = 8, outputFormat = "markdown" }) => {
-      const report = await runDeepResearch({
+    execute: async ({ query, maxNumResults = 8, mode = "standard" }) => {
+      const reportResult = await runDeepResearch({
+        id: "agent-tool",
         deliveryType: "channel",
         query,
         category: undefined,
@@ -19,11 +20,14 @@ export const tools = {
         maxNumResults,
         reportTime: "09:00",
         timezone: "UTC",
-        outputFormat,
-        model: "heavy",
+        mode,
+        model: undefined,
         source: "slack",
+        paused: false,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
       });
-      return { report };
+      return { report: reportResult.markdown };
     },
   }),
 };

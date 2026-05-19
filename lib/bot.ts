@@ -6,7 +6,55 @@ import { isSlackBotEnabled } from "@/lib/slackEnv";
 
 export { agent } from "@/lib/agent";
 
-export let bot: Chat | null = null;
+declare global {
+  // eslint-disable-next-line no-var
+  var __chatBot: Chat | undefined;
+}
+
+function getOrCreateBot(): Chat | null {
+  if (!isSlackBotEnabled()) {
+    return null;
+  }
+
+  if (!globalThis.__chatBot) {
+    const chat = new Chat({
+      userName: "valyu-research-bot",
+      adapters: {
+        slack: slackAdapter,
+      },
+      state: createRedisState(),
+    });
+
+    chat.onNewMention(async (thread, message) => {
+      await handleAgentMessage(thread, async () => {
+        await thread.subscribe();
+        await postAgentReply(thread, { prompt: message.text });
+      });
+    });
+
+    chat.onDirectMessage(async (thread, message) => {
+      await handleAgentMessage(thread, async () => {
+        await thread.subscribe();
+        await postAgentReply(thread, { prompt: message.text });
+      });
+    });
+
+    chat.onSubscribedMessage(async (thread) => {
+      await handleAgentMessage(thread, async () => {
+        const allMessages = [];
+        for await (const msg of thread.allMessages) {
+          allMessages.push(msg);
+        }
+        const history = await toAiMessages(allMessages);
+        await postAgentReply(thread, { messages: history });
+      });
+    });
+
+    globalThis.__chatBot = chat;
+  }
+
+  return globalThis.__chatBot;
+}
 
 async function handleAgentMessage(
   thread: { post: (content: string) => Promise<unknown>; subscribe: () => Promise<unknown> },
@@ -20,37 +68,4 @@ async function handleAgentMessage(
   }
 }
 
-if (isSlackBotEnabled()) {
-  bot = new Chat({
-    userName: "valyu-research-bot",
-    adapters: {
-      slack: slackAdapter,
-    },
-    state: createRedisState(),
-  });
-
-  bot.onNewMention(async (thread, message) => {
-    await handleAgentMessage(thread, async () => {
-      await thread.subscribe();
-      await postAgentReply(thread, { prompt: message.text });
-    });
-  });
-
-  bot.onDirectMessage(async (thread, message) => {
-    await handleAgentMessage(thread, async () => {
-      await thread.subscribe();
-      await postAgentReply(thread, { prompt: message.text });
-    });
-  });
-
-  bot.onSubscribedMessage(async (thread) => {
-    await handleAgentMessage(thread, async () => {
-      const allMessages = [];
-      for await (const msg of thread.allMessages) {
-        allMessages.push(msg);
-      }
-      const history = await toAiMessages(allMessages);
-      await postAgentReply(thread, { messages: history });
-    });
-  });
-}
+export const bot = getOrCreateBot();

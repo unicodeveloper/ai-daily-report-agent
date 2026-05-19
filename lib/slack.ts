@@ -1,7 +1,7 @@
 import { WebClient } from "@slack/web-api";
 import { ensureBotReady } from "@/lib/chatInit";
 import { slackAdapter } from "@/lib/slackAdapter";
-import { SlackConfig, loadSlackConfig } from "@/lib/storage";
+import { ReportConfig, loadSlackConfig, listAllReports } from "@/lib/storage";
 
 const defaultClient = process.env.SLACK_BOT_TOKEN ? new WebClient(process.env.SLACK_BOT_TOKEN) : null;
 
@@ -62,86 +62,138 @@ export async function resolveChannelId(client: WebClient, channelIdOrName: strin
   );
 }
 
-export function buildHomeView(config: SlackConfig | null, destinationLabel?: string): any {
-  const summary = config
-    ? formatSlackConfigSummary(config, destinationLabel)
-    : "No Slack configuration yet. Use the button below to set up your report destination and topic.";
-  const activity = config ? formatSlackActivity(config) : "";
+export function buildHomeView(reports: ReportConfig[], destinationLabels: Record<string, string>, hasValyuKey: boolean): any {
+  const blocks: any[] = [];
 
-  return {
-    type: "home",
-    blocks: [
-      {
+  if (!hasValyuKey) {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: ":warning: *Valyu API key not configured*\nThis app requires a Valyu API key to run research and generate reports. Click the button below to set yours up.",
+      },
+    });
+    blocks.push({
+      type: "actions",
+      elements: [
+        {
+          type: "button",
+          text: { type: "plain_text", text: "Configure Valyu API Key" },
+          action_id: "configure_valyu_key",
+          style: "primary",
+        },
+      ],
+    });
+    blocks.push({
+      type: "divider",
+    });
+  }
+
+  blocks.push({
+    type: "section",
+    text: {
+      type: "mrkdwn",
+      text: "*Daily Reports & Research Agent Where You Work*\nDaily reports, deep research, and Slack assistant configuration.",
+    },
+  });
+
+  if (reports.length === 0) {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: "No reports configured yet. Use the button below to create your first report.",
+      },
+    });
+  } else {
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: `*${reports.length} report${reports.length === 1 ? "" : "s"} configured*`,
+      },
+    });
+
+    for (const report of reports) {
+      const label = destinationLabels[report.id] ?? "Unknown";
+      const statusEmoji = report.paused ? ":pause_button: " : ":white_check_mark: ";
+      const statusText = report.paused ? "Paused" : "Active";
+      const titleDisplay = (report.title && report.title.trim()) || "Untitled Report";
+      const queryPreview = report.query.length > 80 ? report.query.substring(0, 80) + "..." : report.query;
+
+      blocks.push({
         type: "section",
         text: {
           type: "mrkdwn",
-          text: "*Valyu DeepResearch AI*\nDaily reports, deep research, and Slack assistant configuration.",
+          text: `${statusEmoji}*${titleDisplay}*\n• Query: ${queryPreview}\n• Destination: ${label}\n• Schedule: ${report.reportTime} ${report.timezone}\n• Mode: ${report.mode ?? "standard"}`,
         },
-      },
-      {
-        type: "section",
-        text: {
-          type: "mrkdwn",
-          text: summary,
-        },
-      },
-      ...(activity
-        ? [
+        accessory: {
+          type: "overflow",
+          action_id: `report_actions_${report.id}`,
+          options: [
             {
-              type: "context",
-              elements: [{ type: "mrkdwn", text: activity }],
+              text: { type: "plain_text", text: "Edit" },
+              value: "edit",
             },
-          ]
-        : []),
-      {
-        type: "actions",
-        elements: [
-          {
-            type: "button",
-            text: { type: "plain_text", text: "Configure report" },
-            action_id: "open_setup_modal",
-            style: "primary",
-          },
-          {
-            type: "button",
-            text: { type: "plain_text", text: "Preview now" },
-            action_id: "preview_report",
-          },
-        ],
-      },
-      {
+            {
+              text: { type: "plain_text", text: report.paused ? "Resume" : "Pause" },
+              value: report.paused ? "resume" : "pause",
+            },
+            {
+              text: { type: "plain_text", text: "Delete" },
+              value: "delete",
+            },
+          ],
+        },
+      });
+
+      blocks.push({
         type: "context",
         elements: [
           {
             type: "mrkdwn",
-            text: "You can keep a markdown fallback config in `.config/research-config.md` or configure this workspace inside Slack.",
+            text: `Status: ${statusText} | Last run: ${report.lastReportAt ? new Date(report.lastReportAt).toLocaleString() : "Never"}`,
           },
         ],
+      });
+
+      blocks.push({
+        type: "divider",
+      });
+    }
+  }
+
+  blocks.push({
+    type: "actions",
+    elements: [
+      {
+        type: "button",
+        text: { type: "plain_text", text: "+ Add Report" },
+        action_id: "add_report",
+        style: "primary",
+      },
+      {
+        type: "button",
+        text: { type: "plain_text", text: "Preview now" },
+        action_id: "preview_report",
       },
     ],
+  });
+
+  blocks.push({
+    type: "context",
+    elements: [
+      {
+        type: "mrkdwn",
+        text: "You can keep a markdown fallback config in `.config/research-config.md` or configure reports inside Slack.",
+      },
+    ],
+  });
+
+  return {
+    type: "home",
+    blocks,
   };
-}
-
-export function formatSlackConfigSummary(config: SlackConfig, destinationLabel?: string) {
-  const destination =
-    config.deliveryType === "channel"
-      ? `Channel: ${destinationLabel ?? config.channelId ?? "#general"}`
-      : "Direct message";
-
-  return `*Delivery*: ${destination}\n*Query*: ${config.query}\n*Category*: ${config.category ?? "(none)"}\n*Search type*: ${config.searchType}\n*Schedule*: ${config.reportTime} ${config.timezone}`;
-}
-
-function formatSlackActivity(config: SlackConfig) {
-  const activity: string[] = [];
-
-  if (config.lastReportAt) {
-    activity.push(`*Last report*: ${new Date(config.lastReportAt).toLocaleString()}`);
-  }
-  if (config.lastPreviewAt) {
-    activity.push(`*Last preview*: ${new Date(config.lastPreviewAt).toLocaleString()}`);
-  }
-
-  return activity.join(" | ");
 }
 
 export async function getSlackClient(teamId?: string) {
@@ -162,54 +214,60 @@ export async function getSlackClient(teamId?: string) {
 
 export async function openHomeTab(userId: string, teamId?: string) {
   const client = await getSlackClient(teamId);
-  const config = teamId ? await loadSlackConfig(teamId) : null;
-  const destinationLabel =
-    config?.deliveryType === "channel"
-      ? await formatChannelReference(client, config.channelId)
-      : undefined;
+  const reports = teamId ? await listAllReports(teamId) : [];
+
+  const destinationLabels: Record<string, string> = {};
+  for (const report of reports) {
+    if (report.deliveryType === "channel" && report.channelId) {
+      destinationLabels[report.id] = await formatChannelReference(client, report.channelId);
+    } else {
+      destinationLabels[report.id] = "Direct message";
+    }
+  }
+
+  const hasValyuKey = teamId
+    ? !!(await import("@/lib/storage").then((m) => m.getValyuApiKey(teamId)))
+    : !!process.env.VALYU_API_KEY;
 
   try {
     await client.views.publish({
       user_id: userId,
-      view: buildHomeView(config, destinationLabel),
+      view: buildHomeView(reports, destinationLabels, hasValyuKey),
     });
   } catch (error) {
     const slackError = error as { data?: { error?: string } };
     if (slackError.data?.error === "not_enabled") {
       throw new Error(
-        "App Home is not enabled for this Slack app. In api.slack.com → your app → Features → App Home, turn on “Home Tab”, then reinstall the app.",
+        "App Home is not enabled for this Slack app. In api.slack.com -> your app -> Features -> App Home, turn on Home Tab, then reinstall the app.",
       );
     }
     throw error;
   }
 }
 
-export function buildConfigModal(config: SlackConfig | null): any {
-  const defaultConfig = config ?? {
+export function buildConfigModal(report: ReportConfig | null, reportId?: string): any {
+  const defaultConfig = report ?? {
     deliveryType: "channel",
     channelId: undefined,
     query: "",
-    category: "",
-    searchType: "all",
-    maxNumResults: 8,
+    mode: "standard",
+    useSlackTimezone: false,
     reportTime: "09:00",
     timezone: "UTC",
     outputFormat: "markdown",
     model: "heavy",
     source: "slack",
+    title: "",
   };
 
-  const searchTypeLabels: Record<string, string> = {
-    all: "All",
-    web: "Web",
-    proprietary: "Proprietary",
-  };
+  const isEditing = !!reportId;
 
   return {
     type: "modal",
     callback_id: "valyu_config",
-    title: { type: "plain_text", text: "Report settings" },
-    submit: { type: "plain_text", text: "Save" },
+    private_metadata: reportId ? JSON.stringify({ reportId }) : "",
+    title: { type: "plain_text", text: isEditing ? "Edit Report" : "Add Report" },
+    submit: { type: "plain_text", text: isEditing ? "Update" : "Create" },
     close: { type: "plain_text", text: "Cancel" },
     blocks: [
       {
@@ -245,7 +303,7 @@ export function buildConfigModal(config: SlackConfig | null): any {
       {
         type: "input",
         block_id: "query_block",
-        label: { type: "plain_text", text: "Valyu research prompt" },
+        label: { type: "plain_text", text: "Research prompt (Ask anything)" },
         element: {
           type: "plain_text_input",
           action_id: "query",
@@ -259,44 +317,40 @@ export function buildConfigModal(config: SlackConfig | null): any {
       },
       {
         type: "input",
-        block_id: "category_block",
+        block_id: "title_block",
         optional: true,
-        label: { type: "plain_text", text: "Category (optional)" },
+        label: { type: "plain_text", text: "Report title (for Slack notifications)" },
         element: {
           type: "plain_text_input",
-          action_id: "category",
-          initial_value: defaultConfig.category ?? "",
-        },
-      },
-      {
-        type: "input",
-        block_id: "search_type",
-        label: { type: "plain_text", text: "Search type" },
-        element: {
-          type: "static_select",
-          action_id: "search_type",
-          options: [
-            { text: { type: "plain_text", text: "All" }, value: "all" },
-            { text: { type: "plain_text", text: "Web" }, value: "web" },
-            { text: { type: "plain_text", text: "Proprietary" }, value: "proprietary" },
-          ],
-          initial_option: {
-            text: {
-              type: "plain_text",
-              text: searchTypeLabels[defaultConfig.searchType] ?? "All",
-            },
-            value: defaultConfig.searchType,
+          action_id: "title",
+          initial_value: defaultConfig.title || "",
+          placeholder: {
+            type: "plain_text",
+            text: "e.g., Competitor Analysis, Market Research",
           },
         },
       },
       {
         type: "input",
-        block_id: "max_results",
-        label: { type: "plain_text", text: "Max source results" },
+        block_id: "mode_block",
+        label: { type: "plain_text", text: "Mode type" },
         element: {
-          type: "plain_text_input",
-          action_id: "max_results",
-          initial_value: String(defaultConfig.maxNumResults),
+          type: "static_select",
+          action_id: "mode",
+          options: [
+            { text: { type: "plain_text", text: "Standard" }, value: "standard" },
+            { text: { type: "plain_text", text: "Fast" }, value: "fast" },
+            { text: { type: "plain_text", text: "Lite" }, value: "lite" },
+            { text: { type: "plain_text", text: "Heavy" }, value: "heavy" },
+            { text: { type: "plain_text", text: "Max" }, value: "max" },
+          ],
+          initial_option: {
+            text: {
+              type: "plain_text",
+              text: defaultConfig.mode ? `${defaultConfig.mode[0].toUpperCase()}${defaultConfig.mode.slice(1)}` : "Standard",
+            },
+            value: defaultConfig.mode ?? "standard",
+          },
         },
       },
       {
@@ -307,6 +361,20 @@ export function buildConfigModal(config: SlackConfig | null): any {
           type: "plain_text_input",
           action_id: "report_time",
           initial_value: defaultConfig.reportTime,
+        },
+      },
+      {
+        type: "input",
+        block_id: "use_slack_tz_block",
+        optional: true,
+        label: { type: "plain_text", text: "Timezone preference" },
+        element: {
+          type: "checkboxes",
+          action_id: "use_slack_tz",
+          options: [
+            { text: { type: "plain_text", text: "Use my Slack account timezone (recommended)" }, value: "use_slack_tz" },
+          ],
+          ...(defaultConfig.useSlackTimezone ? { initial_options: [ { text: { type: "plain_text", text: "Use my Slack account timezone (recommended)" }, value: "use_slack_tz" } ] } : {}),
         },
       },
       {
@@ -323,7 +391,226 @@ export function buildConfigModal(config: SlackConfig | null): any {
   };
 }
 
-export async function postReportToSlack(config: SlackConfig, reportMarkdown: string, teamId?: string) {
+export function buildDeleteConfirmationModal(reportId: string, reportTitle: string): any {
+  return {
+    type: "modal",
+    callback_id: "delete_report_confirm",
+    private_metadata: JSON.stringify({ reportId }),
+    title: { type: "plain_text", text: "Delete Report" },
+    submit: { type: "plain_text", text: "Delete", emoji: true },
+    close: { type: "plain_text", text: "Cancel" },
+    blocks: [
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: `Are you sure you want to delete the report "*${reportTitle || "Untitled Report"}*"? This action cannot be undone.`,
+        },
+      },
+    ],
+  };
+}
+
+export function buildValyuKeyModal(hasExistingKey: boolean): any {
+  return {
+    type: "modal",
+    callback_id: "valyu_api_key_config",
+    title: { type: "plain_text", text: hasExistingKey ? "Update Valyu API Key" : "Configure Valyu API Key" },
+    submit: { type: "plain_text", text: "Save" },
+    close: { type: "plain_text", text: "Cancel" },
+    blocks: [
+      {
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: hasExistingKey
+            ? "Enter your new Valyu API key. This will replace the current key for this workspace."
+            : "Enter your Valyu API key to enable deep research and report generation.\n\nGet a key at [valyu.ai](https://valyu.ai)",
+        },
+      },
+      {
+        type: "input",
+        block_id: "valyu_key_block",
+        label: { type: "plain_text", text: "Valyu API Key" },
+        element: {
+          type: "plain_text_input",
+          action_id: "valyu_api_key",
+          placeholder: {
+            type: "plain_text",
+            text: "Enter your Valyu API key",
+          },
+        },
+      },
+    ],
+  };
+}
+
+function stripLinksAndTables(text: string): string {
+  let t = text;
+
+  t = t.replace(/\[([^\]]+)\]\([^)]+\)/g, '$1');
+
+  t = t.replace(/^\|.*\|$/gm, '');
+
+  t = t.replace(/^[-]{3,}\s*$/gm, '');
+
+  t = t.replace(/\n{3,}/g, '\n\n');
+
+  return t.trim();
+}
+
+function markdownToSlackMrkdwn(md: string): string {
+  let text = stripLinksAndTables(md);
+
+  const boldPlaceholder = '\u0000BOLD\u0000';
+  const italicPlaceholder = '\u0000ITALIC\u0000';
+
+  text = text.replace(/\*\*(.+?)\*\*/g, `${boldPlaceholder}$1${boldPlaceholder}`);
+  text = text.replace(/__(.+?)__/g, `${boldPlaceholder}$1${boldPlaceholder}`);
+  text = text.replace(/(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, `${italicPlaceholder}$1${italicPlaceholder}`);
+
+  text = text.replace(new RegExp(boldPlaceholder, 'g'), '*');
+  text = text.replace(new RegExp(italicPlaceholder, 'g'), '_');
+
+  text = text.replace(/^#{1,6}\s+(.+)$/gm, '*$1*');
+
+  text = text.replace(/^---+$/gm, '');
+  text = text.replace(/^\*\*\*+$/gm, '');
+
+  text = text.replace(/```[\s\S]*?```/g, '');
+
+  text = text.replace(/`([^`]+)`/g, '`$1`');
+
+  return text.trim();
+}
+
+function markdownToSlackSummary(md: string): string {
+  let text = stripLinksAndTables(md);
+
+  const boldPlaceholder = '\u0000BOLD\u0000';
+  const italicPlaceholder = '\u0000ITALIC\u0000';
+
+  text = text.replace(/\*\*(.+?)\*\*/g, `${boldPlaceholder}$1${boldPlaceholder}`);
+  text = text.replace(/__(.+?)__/g, `${boldPlaceholder}$1${boldPlaceholder}`);
+  text = text.replace(/(?<!\*)\*(?!\*)(.+?)(?<!\*)\*(?!\*)/g, `${italicPlaceholder}$1${italicPlaceholder}`);
+
+  text = text.replace(new RegExp(boldPlaceholder, 'g'), '*');
+  text = text.replace(new RegExp(italicPlaceholder, 'g'), '_');
+
+  text = text.replace(/^#{1,6}\s+(.+)$/gm, '*$1*');
+
+  text = text.replace(/```[\s\S]*?```/g, '');
+
+  const lines = text.split('\n').filter(line => line.trim().length > 0);
+  return lines.join('\n');
+}
+
+interface KeyFinding {
+  title: string;
+  summary: string;
+}
+
+function extractKeyFindings(markdown: string): KeyFinding[] {
+  const findings: KeyFinding[] = [];
+  const skipKeywords = ['references', 'sources', 'source', 'methodology', 'introduction', 'conclusion', 'about this report', 'executive summary'];
+
+  const lines = markdown.split('\n');
+  let currentHeader = '';
+  let currentContentLines: string[] = [];
+
+  function flushSection() {
+    if (!currentHeader || currentContentLines.length === 0) return;
+
+    const lowerHeader = currentHeader.toLowerCase();
+    for (const keyword of skipKeywords) {
+      if (lowerHeader.includes(keyword)) return;
+    }
+
+    const paragraphs = currentContentLines.join('\n').split('\n\n').filter(p => p.trim().length > 0 && !p.trim().startsWith('---'));
+    if (paragraphs.length === 0) return;
+
+    let summary = paragraphs[0].trim();
+    summary = stripLinksAndTables(summary);
+    summary = summary.replace(/^[-*+]\s+/, '').replace(/^\d+\.\s+/, '');
+    if (summary.length > 280) {
+      summary = summary.substring(0, 280).trimEnd();
+      const lastSpace = summary.lastIndexOf(' ');
+      if (lastSpace > 200) {
+        summary = summary.substring(0, lastSpace) + '...';
+      } else {
+        summary += '...';
+      }
+    }
+
+    findings.push({ title: currentHeader, summary });
+  }
+
+  for (const line of lines) {
+    const headerMatch = line.match(/^(#{2,4})\s+(.+)$/);
+    if (headerMatch) {
+      flushSection();
+      currentHeader = headerMatch[2].trim();
+      currentContentLines = [];
+    } else if (line.trim().length > 0) {
+      currentContentLines.push(line);
+    }
+  }
+
+  flushSection();
+
+  if (findings.length === 0) {
+    const bulletPattern = /^[\s]*[-*+]\s+\*\*(.+?)\*\*[:\s—–-]+(.+)$/gm;
+    let match;
+    while ((match = bulletPattern.exec(markdown)) !== null) {
+      findings.push({
+        title: match[1].trim(),
+        summary: stripLinksAndTables(match[2].trim().substring(0, 280)),
+      });
+      if (findings.length >= 4) break;
+    }
+  }
+
+  if (findings.length === 0) {
+    const bulletPattern = /^[\s]*[-*+]\s+(.+)$/gm;
+    const bullets: string[] = [];
+    let match;
+    while ((match = bulletPattern.exec(markdown)) !== null) {
+      bullets.push(match[1].trim());
+    }
+
+    const numberedPattern = /^\d+\.\s+(.+)$/gm;
+    while ((match = numberedPattern.exec(markdown)) !== null) {
+      bullets.push(match[1].trim());
+    }
+
+    const uniqueBullets = [...new Set(bullets)].slice(0, 4);
+    for (const bullet of uniqueBullets) {
+      const colonIndex = bullet.indexOf(':');
+      const dashIndex = bullet.indexOf(' —');
+      const splitIndex = colonIndex > 0 && colonIndex < 80 ? colonIndex : dashIndex > 0 && dashIndex < 80 ? dashIndex : -1;
+
+      if (splitIndex > 0) {
+        findings.push({
+          title: bullet.substring(0, splitIndex).trim().replace(/\*\*/g, ''),
+          summary: stripLinksAndTables(bullet.substring(splitIndex + 1).trim().substring(0, 280)),
+        });
+      } else {
+        findings.push({
+          title: bullet.substring(0, 80).replace(/\*\*/g, ''),
+          summary: stripLinksAndTables(bullet.length > 80 ? bullet.substring(80, 280) : ''),
+        });
+      }
+    }
+  }
+
+  return findings.slice(0, 4);
+}
+
+export async function postReportToSlack(
+  config: ReportConfig,
+  reportResult: { markdown: string; pdfUrl?: string; pdfBuffer?: Buffer },
+  teamId?: string,
+) {
   const client = await getSlackClient(teamId);
   let channel = config.channelId;
 
@@ -348,30 +635,86 @@ export async function postReportToSlack(config: SlackConfig, reportMarkdown: str
     throw new Error("Could not resolve Slack destination channel.");
   }
 
-  await client.chat.postMessage({
+  const findings = extractKeyFindings(reportResult.markdown);
+  const titleDisplay = (config.title && config.title.trim()) || "Valyu DeepResearch Report";
+
+  const initialMsg = await client.chat.postMessage({
     channel,
-    text: `Your Valyu DeepResearch report is ready: ${config.query}`,
+    text: `Your ${titleDisplay} report is ready`,
     blocks: [
       {
         type: "section",
         text: {
           type: "mrkdwn",
-          text: `*Your Valyu DeepResearch report is ready.*\n*Topic:* ${config.query}`,
+          text: `*Your ${titleDisplay} report is ready.*`,
         },
       },
     ],
   });
 
-  await client.files.upload({
-    channels: channel,
-    content: reportMarkdown,
-    filename: `valyu-deepresearch-report-${Date.now()}.md`,
-    title: `Valyu DeepResearch Report`,
-    filetype: "markdown",
+  const threadTs = initialMsg.ts;
+
+  let threadText = `*Key Findings:*`;
+  const blocks: any[] = [];
+
+  if (findings.length > 0) {
+    for (let i = 0; i < findings.length; i++) {
+      const finding = findings[i];
+      const mrkdwnTitle = markdownToSlackMrkdwn(finding.title);
+      const mrkdwnSummary = markdownToSlackSummary(finding.summary);
+
+      threadText += `\n\n*${i + 1}. ${mrkdwnTitle}*\n${mrkdwnSummary}`;
+
+      blocks.push({
+        type: "section",
+        text: {
+          type: "mrkdwn",
+          text: `*${i + 1}. ${mrkdwnTitle}*\n${mrkdwnSummary}`,
+        },
+      });
+    }
+  } else {
+    const mrkdwnSummary = markdownToSlackSummary(reportResult.markdown.substring(0, 500));
+    threadText += `\n\n${mrkdwnSummary}`;
+    blocks.push({
+      type: "section",
+      text: {
+        type: "mrkdwn",
+        text: mrkdwnSummary,
+      },
+    });
+  }
+
+  await client.chat.postMessage({
+    channel,
+    thread_ts: threadTs,
+    text: threadText,
+    blocks,
   });
+
+  // Upload PDF file to thread
+  if (reportResult.pdfBuffer) {
+    await client.files.uploadV2({
+      channel_id: channel,
+      thread_ts: threadTs,
+      file_uploads: [
+        {
+          file: reportResult.pdfBuffer,
+          filename: `${titleDisplay.toLowerCase().replace(/\s+/g, '-')}-${Date.now()}.pdf`,
+          title: `${titleDisplay} - PDF`,
+        },
+      ],
+    });
+  } else if (reportResult.pdfUrl) {
+    await client.chat.postMessage({
+      channel,
+      thread_ts: threadTs,
+      text: `PDF report is available here: ${reportResult.pdfUrl}`,
+    });
+  }
 }
 
-export async function postPreviewToSlack(config: SlackConfig, previewText: string, userId: string, teamId?: string) {
+export async function postPreviewToSlack(config: ReportConfig, previewText: string, userId: string, teamId?: string) {
   const client = await getSlackClient(teamId);
   const open = await client.conversations.open({ users: userId });
   const channel = open.channel?.id;
@@ -387,7 +730,7 @@ export async function postPreviewToSlack(config: SlackConfig, previewText: strin
 
   await client.chat.postMessage({
     channel,
-    text: `Here is a preview of your Valyu DeepResearch output for: ${config.query}`,
+    text: `Here is a preview of your deepResearch output for: ${config.query}`,
     blocks: [
       {
         type: "section",
